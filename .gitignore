@@ -1,0 +1,34 @@
+# --- Zugangsdaten -----------------------------------------------------------
+.env
+web/alice_settings.json
+
+# --- Persönliche Daten ------------------------------------------------------
+# Profil, Termine, To-dos und Chatverlauf. Vorlagen liegen als *.example.json bei.
+memory/alice.json
+memory/*.ics
+memory/speech/
+web/generated/
+
+# --- Laufzeit ---------------------------------------------------------------
+.run/
+*.log
+
+# --- Lokal erzeugte Autostart-Dateien ---------------------------------------
+# Enthalten absolute Pfade dieses Rechners. Vorlage: launchagent.template.plist
+com.*.alice.plist
+com.*.alice.menubar.plist
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+
+# --- Editor und Betriebssystem ----------------------------------------------
+.vscode/
+.idea/
+.DS_Store
