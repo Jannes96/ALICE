@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 import json
 import urllib.error
 import urllib.request
@@ -21,6 +22,7 @@ except Exception:
     genai_types = None
     import google.generativeai as legacy_genai
 
+from speech_text import to_spoken
 from database import (
     add_alert,
     add_appointment,
@@ -157,6 +159,11 @@ class AliceBrain:
         self.stop_listening_callback = None
         # Laufende Sprachausgabe, damit sie sich abbrechen lässt.
         self.speech_process = None
+        # Automatisch gewähltes Mikrofon: Index, Name und gemessener Ruhepegel.
+        # Der Ruhepegel dient der Sprachschicht als Bezug für "es wird gesprochen".
+        self.preferred_mic = None
+        self.active_mic_name = ""
+        self.mic_noise_level = 0.0
         self.provider_candidates = self._build_provider_candidates()
         self.openai_client = None
         self.gemini_client = None
@@ -906,7 +913,7 @@ class AliceBrain:
             return "Titel fehlt."
         self.add_user_todo(title, date.strip(), note.strip())
         suffix = f" am {date.strip()}" if date.strip() else ""
-        return f"To-do gespeichert: {title}{suffix}"
+        return f"Ist notiert: {title}{suffix}."
 
     def tool_complete_todo(self, title: str) -> str:
         """Hakt ein offenes To-do als erledigt ab. Der Titel darf ein Teilstring sein."""
@@ -947,8 +954,10 @@ class AliceBrain:
             return "Titel und Datum sind erforderlich."
         if self._parse_memory_date(date) is None:
             return "Ungültiges Datum. Nutze das Format TT.MM.JJJJ oder TT.MM.JJJJ HH:MM."
-        ics_path = self.add_user_appointment(title, date, note.strip())
-        return f"Termin gespeichert: {title} am {date}. ICS-Datei aktualisiert: {ics_path}"
+        # Der ICS-Export läuft mit, der Pfad gehört aber nicht in eine Antwort,
+        # die vorgelesen werden kann.
+        self.add_user_appointment(title, date, note.strip())
+        return f"Ist eingetragen: {title} am {date}."
 
     def tool_delete_appointment(self, title: str) -> str:
         """Löscht einen Termin endgültig. Der Titel darf ein Teilstring sein."""
@@ -1007,7 +1016,7 @@ class AliceBrain:
         if due < datetime.now():
             return f"Der Zeitpunkt {due.strftime('%d.%m.%Y %H:%M')} liegt in der Vergangenheit."
         alert = self.add_user_alert(text, due.strftime("%d.%m.%Y %H:%M"))
-        return f"Erinnerung geplant: {alert['text']} am {alert['due']}"
+        return f"Alles klar, ich melde mich am {alert['due']} wegen {alert['text']}."
 
     def tool_remind_before_appointment(self, title: str, minutes_before: int = 60) -> str:
         """Plant eine Erinnerung eine bestimmte Zeit vor einem gespeicherten Termin."""
@@ -1036,7 +1045,7 @@ class AliceBrain:
             due.strftime("%d.%m.%Y %H:%M"),
             source="appointment",
         )
-        return f"Erinnerung geplant: {alert['text']} — Meldung am {alert['due']}"
+        return f"Alles klar, ich melde mich am {alert['due']} wegen {alert['text']}."
 
     def tool_list_scheduled_reminders(self) -> str:
         """Listet alle geplanten, noch nicht ausgelösten Erinnerungen auf."""
@@ -1464,6 +1473,12 @@ class AliceBrain:
         return self.speech_process
 
     def _clean_spoken_text(self, text):
+        """Bereitet Text für die Sprachausgabe auf.
+
+        Erst Markdown, Links und Emoji entfernen, dann Datum, Uhrzeit und
+        Zahlen in Worte umschreiben. Das Ergebnis geht nur an die Stimme —
+        im Chat bleibt der geschriebene Text stehen.
+        """
         text = re.sub(r"[*_`#>\[\]()]", "", text)
         text = re.sub(r"https?://\S+", "", text)
         text = re.sub(
@@ -1471,8 +1486,8 @@ class AliceBrain:
             "",
             text,
         )
-        text = re.sub(r"\s+", " ", text)
-        return text.strip()
+        text = re.sub(r"\s+", " ", text).strip()
+        return to_spoken(text)
 
     def _stable_event_uid(self, appointment):
         fingerprint = "|".join(
@@ -1612,7 +1627,10 @@ class AliceBrain:
         except (TypeError, ValueError):
             wants_alternatives = False
 
-        device_index = self._resolve_microphone(sr, os.getenv("ALICE_MIC_DEVICE", "").strip())
+        # Eine zur Laufzeit gesetzte Wahl (Knopf in der Oberfläche) schlägt
+        # die Umgebungsvariable.
+        wanted = self.preferred_mic or os.getenv("ALICE_MIC_DEVICE", "").strip()
+        device_index = self._resolve_microphone(sr, wanted)
         # Zielpegel der Normalisierung: das eingebaute MacBook-Mikrofon liefert
         # einkanalig ein sehr leises Rohsignal, mit dem die Spracherkennung
         # nichts anfangen kann. Wir heben es vor dem Erkennen an.
@@ -1738,22 +1756,101 @@ class AliceBrain:
         )
         log_status("Hintergrundaufnahme gestartet.")
 
+    def list_microphones(self):
+        """Alle Eingabegeräte als (Index, Name). Leer, wenn PyAudio fehlt."""
+        try:
+            import speech_recognition as sr
+        except ImportError:
+            return []
+        try:
+            return list(enumerate(sr.Microphone.list_microphone_names()))
+        except Exception as exc:
+            log_status(f"Geräteliste nicht lesbar: {exc}")
+            return []
+
+    def find_microphone(self, hints):
+        """Erstes Eingabegerät, dessen Name einen der Hinweise enthält."""
+        for index, name in self.list_microphones():
+            lowered = name.lower()
+            if any(hint in lowered for hint in hints):
+                return index, name
+        return None
+
+    def probe_microphone(self, device_index, seconds=1.2):
+        """Misst den Pegel eines Geräts.
+
+        Ein Gerät kann gelistet sein und trotzdem nichts liefern — beim iPhone
+        ist genau das der Fall, wenn Continuity gerade nicht aktiv ist. Deshalb
+        wird gemessen statt nur nachgesehen, ob es existiert.
+        """
+        import speech_recognition as sr
+
+        levels = []
+        with sr.Microphone(device_index=device_index) as source:
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                chunk = source.stream.read(1024)
+                if not chunk:
+                    break
+                levels.append(audioop.rms(chunk, source.SAMPLE_WIDTH))
+        return sum(levels) / len(levels) if levels else 0.0
+
+    def auto_select_microphone(self, seconds=1.0, minimum=15):
+        """Misst alle Eingänge durch und nimmt den lautesten brauchbaren.
+
+        Ersetzt jede manuelle Gerätewahl: Ist das Handy per Continuity da,
+        gewinnt es von selbst (gemessen 220 gegenüber 4 beim eingebauten
+        Mikrofon). Ist es weg, fällt ALICE auf das nächstbeste zurück und sagt
+        im Protokoll, was sie nimmt.
+
+        Gibt ``(index, name, pegel)`` zurück, oder ``None`` wenn kein Gerät
+        ein verwertbares Signal liefert.
+        """
+        gemessen = []
+        for index, name in self.list_microphones():
+            try:
+                level = self.probe_microphone(index, seconds=seconds)
+            except Exception as exc:
+                log_status(f"  [{index}] {name}: nicht nutzbar ({type(exc).__name__})")
+                continue
+            gemessen.append((level, index, name))
+            log_status(f"  [{index}] {name}: Pegel {level:.0f}")
+
+        brauchbar = [eintrag for eintrag in gemessen if eintrag[0] >= minimum]
+        if not brauchbar:
+            log_status("Kein Eingang liefert ein verwertbares Signal.")
+            return None
+        level, index, name = max(brauchbar)
+        self.preferred_mic = index
+        self.active_mic_name = name
+        self.mic_noise_level = level
+        log_status(f"Mikrofon gewählt: [{index}] {name} (Pegel {level:.0f})")
+        return index, name, level
+
     def _resolve_microphone(self, sr, wanted):
         """Wählt das Eingabegerät: Index, Namensteil oder Systemstandard."""
         if not wanted:
+            self.active_mic_name = "Systemstandard"
             return None
-        if wanted.isdigit():
-            return int(wanted)
+        wanted = str(wanted)
         try:
             names = sr.Microphone.list_microphone_names()
         except Exception as exc:
             log_status(f"Geräteliste nicht lesbar: {exc}")
+            self.active_mic_name = "Systemstandard"
             return None
+        if wanted.isdigit():
+            index = int(wanted)
+            self.active_mic_name = names[index] if index < len(names) else f"Gerät {index}"
+            log_status(f"Mikrofon gewählt: [{index}] {self.active_mic_name}")
+            return index
         for index, name in enumerate(names):
             if wanted.lower() in name.lower():
+                self.active_mic_name = name
                 log_status(f"Mikrofon gewählt: [{index}] {name}")
                 return index
         log_status(f"Kein Mikrofon passt zu '{wanted}', nutze den Systemstandard.")
+        self.active_mic_name = "Systemstandard"
         return None
 
     def _warn_if_microphone_is_quiet(self, sr, measured, device_index):

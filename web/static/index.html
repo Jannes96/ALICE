@@ -30,14 +30,6 @@
             <span id="serviceDot" class="service-dot" data-state="off"></span>
             <span id="serviceLabel">Dienst aus</span>
           </div>
-          <label class="toggle">
-            <input id="remindersToggle" type="checkbox" disabled />
-            <span>Erinnerungen</span>
-          </label>
-          <label class="toggle">
-            <input id="voiceToggle" type="checkbox" disabled />
-            <span>Sprachsteuerung</span>
-          </label>
           <p id="serviceHint" class="service-hint">
             Starten mit: python3 alice_ctl.py start
           </p>
@@ -236,6 +228,8 @@
         </form>
       </section>
     </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <section id="memoryModal" class="modal-backdrop" aria-hidden="true">
       <form id="memoryModalForm" class="modal-card">

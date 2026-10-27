@@ -136,7 +136,24 @@ def apply_voice_settings():
 
 
 app = FastAPI(title="ALICE Web")
-app.mount("/static", StaticFiles(directory=STATIC_ROOT), name="static")
+class FreshStaticFiles(StaticFiles):
+    """Statische Dateien immer gegen den Server prüfen lassen.
+
+    Ohne das liefert der Browser CSS und JS aus dem Cache aus und Änderungen
+    an der Oberfläche werden erst nach einem harten Neuladen sichtbar — was
+    beim Entwickeln zu falschen Schlüssen führt.
+    """
+
+    def is_not_modified(self, response_headers, request_headers):
+        return False
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
+
+app.mount("/static", FreshStaticFiles(directory=STATIC_ROOT), name="static")
 GENERATED_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount("/generated", StaticFiles(directory=GENERATED_ROOT), name="generated")
 apply_voice_settings()
@@ -339,6 +356,7 @@ def chat(request: ChatRequest):
     return {
         "reply": reply,
         "audio_curve": audio_curve,
+        "spoken_text": brain._clean_spoken_text(reply) if request.read_aloud else "",
         "audio_url": audio_url,
         "state": state(),
         "model_route": brain.last_model_route,
@@ -367,6 +385,9 @@ def chat_stream(message: str, read_aloud: bool = False, tts_mode: str = "browser
                 {
                     "reply": reply,
                     "audio_curve": build_audio_curve(reply) if read_aloud else [],
+                    # Die Browser-Stimme soll dieselbe aufbereitete Fassung
+                    # sprechen wie Fish.Audio, statt Ziffern vorzulesen.
+                    "spoken_text": brain._clean_spoken_text(reply) if read_aloud else "",
                     "audio_pending": audio_pending,
                     "state": state(),
                     "model_route": brain.last_model_route,
@@ -396,7 +417,9 @@ def assistant_status():
             "service_running": False,
             "reminders_running": False,
             "voice_running": False,
-            "voice_wake_word": os.getenv("ALICE_WAKE_WORD", "alice"),
+            "voice_wake_model": os.getenv("ALICE_WAKE_MODEL", "hey_jarvis"),
+            "microphone": "noch nicht gewählt",
+            "mic_level": 0,
             "voice_exchanges": 0,
             "reminders_fired": 0,
             "pending_alerts": len(
@@ -436,6 +459,11 @@ def assistant_voice_start():
 def assistant_voice_stop():
     require_assistant().stop_voice()
     return {"service_running": True, **assistant.status()}
+
+
+@app.get("/api/assistant/microphones")
+def assistant_microphones():
+    return {"devices": [{"index": i, "name": n} for i, n in brain.list_microphones()]}
 
 
 @app.get("/api/alerts")

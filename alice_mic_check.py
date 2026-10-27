@@ -183,21 +183,9 @@ def main():
     for index, transcript in enumerate(transcripts, 1):
         print(f"    {index}. {transcript}")
 
-    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
-    from assistant import VoiceListener
-
-    listener = VoiceListener.__new__(VoiceListener)
-    listener.wake_word = "alice"
-    listener.variants = VoiceListener._build_variants(listener)
-    hit = next((t for t in transcripts if listener._extract_from_one(t) is not None), None)
     print()
-    if hit:
-        print(f"  ALICE erkennt das Weckwort in: \"{hit}\"")
-        print("  Passt — mit der Schwelle oben sollte es funktionieren.")
-    else:
-        first_words = {t.split()[0].lower() for t in transcripts if t.split()}
-        print("  Kein Weckwort erkannt. Ergänze die gehörten Varianten:")
-        print(f'    export ALICE_WAKE_VARIANTS="{",".join(sorted(first_words))}"')
+    print("  Hinweis: ALICE wählt das Mikrofon beim Start der Sprachsteuerung")
+    print("  inzwischen selbst — dieses Skript dient nur noch zum Nachsehen.")
     return 0
 
 

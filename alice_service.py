@@ -43,9 +43,9 @@ def build_parser():
         help="Erinnerungsdienst nicht starten.",
     )
     parser.add_argument(
-        "--wake-word",
-        default=os.getenv("ALICE_WAKE_WORD", "alice"),
-        help="Weckwort für die Sprachsteuerung (Standard: alice).",
+        "--wake-model",
+        default=os.getenv("ALICE_WAKE_MODEL", "hey_jarvis"),
+        help="Lokales Weckwort-Modell (openWakeWord). Standard: hey_jarvis.",
     )
     parser.add_argument(
         "--ntfy-topic",
@@ -69,7 +69,7 @@ def main(argv=None):
     assistant = Assistant(
         web_app.brain,
         ntfy_topic=args.ntfy_topic,
-        wake_word=args.wake_word,
+        wake_model=args.wake_model,
         speak_reminders=not args.quiet_reminders,
     )
     # Die Web-App steuert denselben Assistenten über /api/assistant/*.

@@ -41,8 +41,9 @@ const readAloud = document.querySelector("#readAloud");
 const serviceDot = document.querySelector("#serviceDot");
 const serviceLabel = document.querySelector("#serviceLabel");
 const serviceHint = document.querySelector("#serviceHint");
-const remindersToggle = document.querySelector("#remindersToggle");
-const voiceToggle = document.querySelector("#voiceToggle");
+const toast = document.querySelector("#toast");
+let toastTimer = null;
+let toastHideTimer = null;
 const chatLog = document.querySelector("#chatLog");
 const chatSelect = document.querySelector("#chatSelect");
 const newChatButton = document.querySelector("#newChatButton");
@@ -314,7 +315,9 @@ function handleSpeech(reply, audioCurve = [], options = {}) {
   }
   startSpeechCurve(audioCurve, reply);
   if (settingsFields.tts_mode.value === "browser") {
-    if (!speakWithBrowser(reply)) {
+    // Der Server liefert eine sprechbare Fassung mit ausgeschriebenen Daten
+    // und Zahlen; nur wenn sie fehlt, den Rohtext nehmen.
+    if (!speakWithBrowser(options.spokenText || reply)) {
       providerStatus.textContent = "Browser-Stimme nicht verfügbar";
     }
   }
@@ -807,7 +810,7 @@ async function sendMessageWithoutStreaming(message) {
   if (data.audio_url && readAloud.checked) {
     playFishAudio(data.audio_url, data.reply, data.audio_curve || []);
   } else {
-    handleSpeech(data.reply, data.audio_curve || []);
+    handleSpeech(data.reply, data.audio_curve || [], { spokenText: data.spoken_text });
   }
   if (data.state) {
     renderState(data.state);
@@ -873,7 +876,10 @@ function streamMessage(message) {
       pendingCurve = data.audio_curve || [];
       updateLastAliceMessage(pendingReply);
       updateModelRoute(data.model_route);
-      handleSpeech(pendingReply, pendingCurve, { audioPending: data.audio_pending });
+      handleSpeech(pendingReply, pendingCurve, {
+        audioPending: data.audio_pending,
+        spokenText: data.spoken_text,
+      });
       if (data.state) {
         renderState(data.state);
       }
@@ -1146,23 +1152,44 @@ settingsForm.addEventListener("submit", async (event) => {
   }
 });
 
-function renderServiceStatus(status) {
-  const running = Boolean(status.service_running);
-  remindersToggle.disabled = !running;
-  voiceToggle.disabled = !running;
-  remindersToggle.checked = Boolean(status.reminders_running);
-  voiceToggle.checked = Boolean(status.voice_running);
+function showToast(message, detail = "", tone = "ok", ms = 5000) {
+  // Beide Timer stoppen: der Aufräum-Timer des vorherigen Toasts würde den
+  // neuen sonst mitten im Einblenden wieder verstecken.
+  window.clearTimeout(toastTimer);
+  window.clearTimeout(toastHideTimer);
+  toast.textContent = message;
+  if (detail) {
+    const line = document.createElement("span");
+    line.className = "toast-detail";
+    line.textContent = detail;
+    toast.appendChild(line);
+  }
+  toast.dataset.tone = tone;
+  toast.hidden = false;
+  // Kurz warten, damit der Übergang greift. Bewusst kein requestAnimationFrame:
+  // das läuft in einem Hintergrund-Tab nicht und die Meldung bliebe unsichtbar.
+  window.setTimeout(() => {
+    toast.dataset.visible = "true";
+  }, 20);
+  toastTimer = window.setTimeout(() => {
+    toast.dataset.visible = "false";
+    toastHideTimer = window.setTimeout(() => {
+      toast.hidden = true;
+    }, 200);
+  }, ms);
+}
 
-  if (!running) {
+// Reine Anzeige: gesteuert wird ALICE über die Menüleiste oder das Terminal.
+function renderServiceStatus(status) {
+  if (!status.service_running) {
     serviceDot.dataset.state = "off";
     serviceLabel.textContent = "Dienst aus";
     serviceHint.textContent = "Starten mit: python3 alice_ctl.py start";
     return;
   }
 
-  const allOn = status.reminders_running && status.voice_running;
-  serviceDot.dataset.state = allOn ? "on" : "partial";
-  serviceLabel.textContent = "Dienst läuft";
+  serviceDot.dataset.state = status.voice_running ? "on" : "partial";
+  serviceLabel.textContent = status.voice_running ? "Hört zu" : "Dienst läuft";
 
   const parts = [];
   if (status.pending_alerts) {
@@ -1175,7 +1202,7 @@ function renderServiceStatus(status) {
     parts.push("Keine Erinnerungen geplant");
   }
   if (status.voice_running) {
-    parts.push(`Weckwort: „${status.voice_wake_word}"`);
+    parts.push(`Mikrofon: ${status.microphone}`);
   } else if (status.voice_error) {
     parts.push(status.voice_error);
   }
@@ -1190,31 +1217,6 @@ async function loadServiceStatus() {
     renderServiceStatus({ service_running: false });
   }
 }
-
-async function toggleService(name, on, checkbox) {
-  checkbox.disabled = true;
-  try {
-    const response = await fetch(`/api/assistant/${name}/${on ? "start" : "stop"}`, {
-      method: "POST",
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.detail || "Umschalten fehlgeschlagen.");
-    }
-    renderServiceStatus(data);
-  } catch (error) {
-    serviceHint.textContent = error.message;
-    await loadServiceStatus();
-  }
-}
-
-remindersToggle.addEventListener("change", (event) => {
-  toggleService("reminders", event.target.checked, remindersToggle);
-});
-
-voiceToggle.addEventListener("change", (event) => {
-  toggleService("voice", event.target.checked, voiceToggle);
-});
 
 navButtons.forEach((button) => {
   button.addEventListener("click", () => setView(button.dataset.view));

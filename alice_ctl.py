@@ -170,7 +170,10 @@ def cmd_status(args):
     else:
         print("  Geplant: keine Erinnerungen")
     print(f"  Sprachsteuerung: {'an' if status['voice_running'] else 'aus'}"
-          f" (Weckwort '{status['voice_wake_word']}', {status['voice_exchanges']} Antworten)")
+          f" (Weckwort-Modell '{status.get('voice_wake_model', '?')}',"
+          f" {status.get('voice_wakes', 0)}x geweckt, {status['voice_exchanges']} Antworten)")
+    if status.get("microphone"):
+        print(f"  Mikrofon: {status['microphone']} (Pegel {status.get('mic_level', 0)})")
     if status.get("voice_error"):
         print(f"    Hinweis: {status['voice_error']}")
     print(f"  Push aufs Handy: {'an' if status['push_enabled'] else 'aus'}")
