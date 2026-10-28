@@ -7,6 +7,7 @@ web/alice_settings.json
 memory/alice.json
 memory/*.ics
 memory/speech/
+memory/archiv_*.json
 web/generated/
 
 # --- Laufzeit ---------------------------------------------------------------

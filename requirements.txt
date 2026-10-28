@@ -1,12 +1,3 @@
-google-genai
 openai
-SpeechRecognition
 fastapi
 uvicorn
-
-# Nur für die Sprachsteuerung nötig (Mikrofonzugriff).
-# Auf macOS vorher: brew install portaudio
-# PyAudio
-
-# Nur für die Menüleisten-App (nur macOS).
-# rumps

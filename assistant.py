@@ -4,8 +4,6 @@ Zwei Bausteine, die unabhängig voneinander an- und ausgeschaltet werden können
 
 * ``ReminderScheduler`` prüft im Hintergrund, ob eine geplante Erinnerung
   fällig ist, und meldet sich dann von selbst.
-* ``VoiceLoop`` (in voice.py) hört lokal auf das Weckwort und beantwortet,
-  was danach kommt.
 
 ``Assistant`` fasst beide zusammen und ist das, was Web-App und CLI steuern.
 """
@@ -20,21 +18,17 @@ import urllib.request
 from datetime import datetime, timedelta
 
 from brain import log_status
-from voice import VoiceLoop, DEFAULT_WAKE_MODEL
 
 # Wie oft der Erinnerungsdienst nachsieht, ob etwas fällig ist.
 REMINDER_POLL_SECONDS = 20
-# Ab diesem Ruhepegel gilt ein Mikrofon als brauchbar.
-MIN_USABLE_LEVEL = 15
 
 
 class Notifier:
     """Stellt Erinnerungen zu: als macOS-Mitteilung, per Stimme und optional aufs Handy."""
 
-    def __init__(self, brain, ntfy_topic="", speak=True, desktop=True):
+    def __init__(self, brain, ntfy_topic="", desktop=True):
         self.brain = brain
         self.ntfy_topic = (ntfy_topic or "").strip()
-        self.speak = speak
         self.desktop = desktop
 
     def notify(self, title, message):
@@ -43,8 +37,6 @@ class Notifier:
             delivered.append("Mitteilung")
         if self.ntfy_topic and self._notify_ntfy(title, message):
             delivered.append("Push")
-        if self.speak and self._notify_voice(message):
-            delivered.append("Stimme")
         return delivered
 
     def _notify_desktop(self, title, message):
@@ -82,14 +74,6 @@ class Notifier:
                 return True
         except Exception as exc:
             log_status(f"Push fehlgeschlagen: {exc}")
-            return False
-
-    def _notify_voice(self, message):
-        try:
-            self.brain.speak(message)
-            return True
-        except Exception as exc:
-            log_status(f"Sprachausgabe fehlgeschlagen: {exc}")
             return False
 
 
@@ -155,12 +139,10 @@ class ReminderScheduler:
 class Assistant:
     """Bündelt Erinnerungsdienst und Sprachsteuerung hinter einem Schalter."""
 
-    def __init__(self, brain, ntfy_topic="", wake_model=DEFAULT_WAKE_MODEL, speak_reminders=True):
+    def __init__(self, brain, ntfy_topic="", **_ignoriert):
         self.brain = brain
-        self.notifier = Notifier(brain, ntfy_topic=ntfy_topic, speak=speak_reminders)
+        self.notifier = Notifier(brain, ntfy_topic=ntfy_topic)
         self.reminders = ReminderScheduler(brain, self.notifier)
-        self.voice = VoiceLoop(brain, wake_model=wake_model)
-        self.voice_error = ""
 
     def start_reminders(self):
         return self.reminders.start()
@@ -168,29 +150,7 @@ class Assistant:
     def stop_reminders(self):
         return self.reminders.stop()
 
-    def start_voice(self):
-        """Wählt zuerst ein brauchbares Mikrofon, dann startet die Schleife."""
-        try:
-            log_status("Eingänge werden durchgemessen...")
-            gewählt = self.brain.auto_select_microphone(minimum=MIN_USABLE_LEVEL)
-            if gewählt is None:
-                raise RuntimeError(
-                    "Kein Mikrofon liefert ein verwertbares Signal. Prüfe die "
-                    "Eingangslautstärke oder schließe ein Mikrofon an."
-                )
-            started = self.voice.start()
-            self.voice_error = ""
-            return started
-        except Exception as exc:
-            self.voice_error = str(exc)
-            log_status(f"Sprachsteuerung nicht verfügbar: {exc}")
-            raise
-
-    def stop_voice(self):
-        return self.voice.stop()
-
     def stop_all(self):
-        self.stop_voice()
         self.stop_reminders()
 
     def next_alert(self):
@@ -220,14 +180,5 @@ class Assistant:
             "pending_alerts": len(pending),
             "next_alert": next_alert.get("due") if next_alert else None,
             "next_alert_text": next_alert.get("text") if next_alert else None,
-            "voice_running": self.voice.running,
-            "voice_wake_model": self.voice.wake_model,
-            "microphone": self.brain.active_mic_name or "noch nicht gewählt",
-            "mic_level": round(self.brain.mic_noise_level or 0),
-            "voice_exchanges": self.voice.exchange_count,
-            "voice_wakes": self.voice.wake_count,
-            "voice_speaking": self.brain.is_speaking,
-            "voice_last_heard": self.voice.last_heard,
-            "voice_error": self.voice_error or self.voice.last_error,
             "push_enabled": bool(self.notifier.ntfy_topic),
         }

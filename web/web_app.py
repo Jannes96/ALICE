@@ -24,15 +24,12 @@ from database import delete_alert, save_memory
 
 WEB_ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = WEB_ROOT / "static"
-GENERATED_ROOT = WEB_ROOT / "generated"
 SETTINGS_PATH = WEB_ROOT / "alice_settings.json"
-SECRET_KEYS = ("OPENAI_API_KEY", "GEMINI_API_KEY", "FISH_API_KEY", "FISH_VOICE_ID")
+SECRET_KEYS = ("OPENAI_API_KEY",)
 
 
 class ChatRequest(BaseModel):
     message: str
-    read_aloud: bool = False
-    tts_mode: str = "browser"
 
 
 class ReminderRequest(BaseModel):
@@ -68,13 +65,7 @@ class AlertRequest(BaseModel):
 
 class SettingsRequest(BaseModel):
     openai_api_key: str = ""
-    gemini_api_key: str = ""
-    fish_api_key: str = ""
-    fish_voice_id: str = ""
     openai_model: str = ""
-    gemini_model: str = ""
-    ai_provider: str = "auto"
-    tts_mode: str = "browser"
 
 
 def load_settings():
@@ -115,24 +106,11 @@ def is_masked_secret(value):
 
 def create_brain():
     settings = load_settings()
-    gemini_api_key = get_config_value(settings, "GEMINI_API_KEY")
-    openai_api_key = get_config_value(settings, "OPENAI_API_KEY")
     return AliceBrain(
-        gemini_api_key=gemini_api_key,
-        gemini_model=get_config_value(settings, "GEMINI_MODEL"),
-        openai_api_key=openai_api_key,
+        openai_api_key=get_config_value(settings, "OPENAI_API_KEY"),
         openai_model=get_config_value(settings, "OPENAI_MODEL"),
-        preferred_provider=get_config_value(settings, "AI_PROVIDER", "auto"),
         memory_path=str(PROJECT_ROOT / "memory" / "alice.json"),
     )
-
-
-def apply_voice_settings():
-    settings = load_settings()
-    for key in ("FISH_API_KEY", "FISH_VOICE_ID", "FISH_MODEL"):
-        value = get_config_value(settings, key)
-        if value:
-            os.environ[key] = value
 
 
 app = FastAPI(title="ALICE Web")
@@ -154,9 +132,6 @@ class FreshStaticFiles(StaticFiles):
 
 
 app.mount("/static", FreshStaticFiles(directory=STATIC_ROOT), name="static")
-GENERATED_ROOT.mkdir(parents=True, exist_ok=True)
-app.mount("/generated", StaticFiles(directory=GENERATED_ROOT), name="generated")
-apply_voice_settings()
 brain = create_brain()
 # Wird von alice_service.py gesetzt, wenn ALICE als Hintergrunddienst läuft.
 # Beim reinen `python3 web_app.py` bleibt es None und die Steuerung ist inaktiv.
@@ -172,111 +147,6 @@ def require_assistant():
     return assistant
 
 
-def create_fish_audio_bytes(text):
-    spoken_text = brain._clean_spoken_text(text)
-    if not spoken_text or not brain.fish_api_key:
-        return None
-
-    payload = {
-        "text": spoken_text,
-        "format": "mp3",
-        "mp3_bitrate": 128,
-        "normalize": True,
-    }
-    if brain.fish_voice_id:
-        payload["reference_id"] = brain.fish_voice_id
-
-    request = urllib.request.Request(
-        "https://api.fish.audio/v1/tts",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {brain.fish_api_key}",
-            "Content-Type": "application/json",
-            "model": brain.fish_model,
-        },
-        method="POST",
-    )
-
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read()
-    except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Fish.Audio HTTP {exc.code}: {error_body}") from exc
-
-
-def prune_generated_audio(keep=20):
-    """Hält den generated-Ordner klein; alte Antworten braucht niemand mehr."""
-    try:
-        files = sorted(
-            GENERATED_ROOT.glob("alice_*.mp3"),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
-        for stale in files[keep:]:
-            stale.unlink(missing_ok=True)
-    except Exception as exc:
-        print(f"Aufräumen der Audiodateien fehlgeschlagen: {exc}", flush=True)
-
-
-def wants_fish_audio(reply, read_aloud, tts_mode):
-    return bool(
-        read_aloud
-        and tts_mode == "fish"
-        and brain.fish_api_key
-        and reply
-        and not reply.startswith("Fehler:")
-    )
-
-
-def render_fish_audio(reply):
-    """Erzeugt die MP3 und gibt ihre URL zurück, damit der Browser sie abspielt.
-
-    Bewusst keine Wiedergabe auf dem Server: der Ton soll auf dem Gerät
-    herauskommen, an dem gerade jemand sitzt, nicht auf dem Host-Rechner.
-    """
-    audio_bytes = create_fish_audio_bytes(reply)
-    if not audio_bytes:
-        return None
-    filename = f"alice_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.mp3"
-    (GENERATED_ROOT / filename).write_bytes(audio_bytes)
-    prune_generated_audio()
-    return f"/generated/{filename}"
-
-
-def build_audio_curve(text, audio_bytes=None):
-    words = [word.strip(".,!?;:()[]{}\"'").lower() for word in text.split()]
-    words = [word for word in words if word]
-    if not words:
-        return []
-
-    curve = []
-    vowels = "aeiouäöüy"
-    byte_factor = min(1.0, (len(audio_bytes or b"") / 120000) if audio_bytes else 0.55)
-    for word in words:
-        vowel_count = sum(1 for char in word if char in vowels)
-        syllables = max(1, min(4, vowel_count))
-        base = min(1.0, 0.28 + len(word) / 18 + syllables * 0.08 + byte_factor * 0.18)
-        if word in {"und", "oder", "der", "die", "das", "ein", "eine", "ich", "du"}:
-            base *= 0.62
-        for index in range(syllables):
-            accent = 1.0 if index == 0 else 0.72
-            curve.extend(
-                [
-                    round(base * 0.22, 3),
-                    round(min(1.0, base * accent), 3),
-                    round(base * 0.42, 3),
-                ]
-            )
-        curve.append(0.12)
-
-    if text.rstrip().endswith("?"):
-        curve.extend([0.24, 0.52, 0.82, 0.44])
-    elif text.rstrip().endswith("!"):
-        curve.extend([0.35, 0.9, 0.7, 0.22])
-    return curve[:180]
-
-
 def sse_event(event, data):
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -289,11 +159,7 @@ def index():
 @app.get("/api/state")
 def state():
     return {
-        "prefs": brain.memory.get("prefs", {}),
-        "history": brain.memory.get("history", []),
-        "reminders": brain.get_user_reminders(),
         "appointments": brain.get_user_appointments(),
-        "todos": brain.get_user_todos(),
         "alerts": brain.get_user_alerts(),
     }
 
@@ -303,13 +169,7 @@ def get_settings():
     settings = load_settings()
     return {
         "openai_api_key": mask_secret(get_config_value(settings, "OPENAI_API_KEY")),
-        "gemini_api_key": mask_secret(get_config_value(settings, "GEMINI_API_KEY")),
-        "fish_api_key": mask_secret(get_config_value(settings, "FISH_API_KEY")),
-        "fish_voice_id": mask_secret(get_config_value(settings, "FISH_VOICE_ID")),
         "openai_model": get_config_value(settings, "OPENAI_MODEL", "gpt-5.4-nano"),
-        "gemini_model": get_config_value(settings, "GEMINI_MODEL", "gemini-2.5-flash"),
-        "ai_provider": get_config_value(settings, "AI_PROVIDER", "auto"),
-        "tts_mode": get_config_value(settings, "TTS_MODE", "browser"),
     }
 
 
@@ -320,13 +180,7 @@ def update_settings(request: SettingsRequest):
     current = load_settings()
     updates = {
         "OPENAI_API_KEY": request.openai_api_key.strip(),
-        "GEMINI_API_KEY": request.gemini_api_key.strip(),
-        "FISH_API_KEY": request.fish_api_key.strip(),
-        "FISH_VOICE_ID": request.fish_voice_id.strip(),
         "OPENAI_MODEL": request.openai_model.strip(),
-        "GEMINI_MODEL": request.gemini_model.strip(),
-        "AI_PROVIDER": request.ai_provider.strip() or "auto",
-        "TTS_MODE": request.tts_mode.strip() or "browser",
     }
     for key, value in updates.items():
         if key in SECRET_KEYS and is_masked_secret(value):
@@ -335,7 +189,6 @@ def update_settings(request: SettingsRequest):
             current[key] = value
 
     save_settings(current)
-    apply_voice_settings()
     brain = create_brain()
     return get_settings()
 
@@ -346,25 +199,15 @@ def chat(request: ChatRequest):
     if not message:
         raise HTTPException(status_code=400, detail="Nachricht fehlt.")
     reply = brain.get_response(message)
-    audio_curve = build_audio_curve(reply) if request.read_aloud else []
-    audio_url = None
-    if wants_fish_audio(reply, request.read_aloud, request.tts_mode):
-        try:
-            audio_url = render_fish_audio(reply)
-        except Exception as exc:
-            print(f"Fish.Audio fehlgeschlagen: {exc}", flush=True)
     return {
         "reply": reply,
-        "audio_curve": audio_curve,
-        "spoken_text": brain._clean_spoken_text(reply) if request.read_aloud else "",
-        "audio_url": audio_url,
         "state": state(),
         "model_route": brain.last_model_route,
     }
 
 
 @app.get("/api/chat/stream")
-def chat_stream(message: str, read_aloud: bool = False, tts_mode: str = "browser"):
+def chat_stream(message: str):
     message = message.strip()
     if not message:
         raise HTTPException(status_code=400, detail="Nachricht fehlt.")
@@ -377,32 +220,14 @@ def chat_stream(message: str, read_aloud: bool = False, tts_mode: str = "browser
                 chunks.append(chunk)
                 yield sse_event("delta", {"text": chunk})
             reply = "".join(chunks)
-            audio_pending = wants_fish_audio(reply, read_aloud, tts_mode)
-            # "done" geht sofort raus: die Oberfläche ist damit wieder bedienbar,
-            # auch wenn Fish.Audio danach noch ein paar Sekunden braucht.
             yield sse_event(
                 "done",
                 {
                     "reply": reply,
-                    "audio_curve": build_audio_curve(reply) if read_aloud else [],
-                    # Die Browser-Stimme soll dieselbe aufbereitete Fassung
-                    # sprechen wie Fish.Audio, statt Ziffern vorzulesen.
-                    "spoken_text": brain._clean_spoken_text(reply) if read_aloud else "",
-                    "audio_pending": audio_pending,
                     "state": state(),
                     "model_route": brain.last_model_route,
                 },
             )
-            if audio_pending:
-                try:
-                    audio_url = render_fish_audio(reply)
-                except Exception as exc:
-                    print(f"Fish.Audio fehlgeschlagen: {exc}", flush=True)
-                    audio_url = None
-                if audio_url:
-                    yield sse_event("audio", {"url": audio_url})
-                else:
-                    yield sse_event("audio_error", {"message": "Fish.Audio nicht verfügbar."})
             yield sse_event("end", {})
         except Exception as exc:
             yield sse_event("server_error", {"message": str(exc)})
@@ -443,27 +268,6 @@ def assistant_reminders_start():
 def assistant_reminders_stop():
     require_assistant().stop_reminders()
     return {"service_running": True, **assistant.status()}
-
-
-@app.post("/api/assistant/voice/start")
-def assistant_voice_start():
-    active = require_assistant()
-    try:
-        active.start_voice()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return {"service_running": True, **active.status()}
-
-
-@app.post("/api/assistant/voice/stop")
-def assistant_voice_stop():
-    require_assistant().stop_voice()
-    return {"service_running": True, **assistant.status()}
-
-
-@app.get("/api/assistant/microphones")
-def assistant_microphones():
-    return {"devices": [{"index": i, "name": n} for i, n in brain.list_microphones()]}
 
 
 @app.get("/api/alerts")
@@ -530,15 +334,6 @@ def open_calendar():
         )
 
 
-@app.post("/api/reminders")
-def add_reminder(request: ReminderRequest):
-    text = request.text.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Erinnerung fehlt.")
-    brain.add_user_reminder(text)
-    return state()
-
-
 @app.post("/api/appointments")
 def add_appointment(request: AppointmentRequest):
     title = request.title.strip()
@@ -549,56 +344,7 @@ def add_appointment(request: AppointmentRequest):
     return state()
 
 
-@app.post("/api/todos")
-def add_todo(request: TodoRequest):
-    title = request.title.strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="To-do fehlt.")
-    brain.add_user_todo(title, request.date.strip(), request.note.strip())
-    return state()
 
-
-@app.post("/api/profile")
-def update_profile(request: ProfileRequest):
-    if request.name.strip():
-        brain.set_user_info("name", request.name.strip())
-    if request.studium.strip():
-        brain.set_user_info("studium", request.studium.strip())
-    return state()
-
-
-@app.post("/api/profile-info")
-def set_profile_info(request: ProfileInfoRequest):
-    key = request.key.strip()
-    value = request.value.strip()
-    if not key or not value:
-        raise HTTPException(status_code=400, detail="Name und Wert sind erforderlich.")
-    if key in ("appointments", "todos", "reminders", "history"):
-        raise HTTPException(status_code=400, detail="Dieser Profilname ist reserviert.")
-    brain.set_user_info(key, value)
-    return state()
-
-
-@app.delete("/api/profile-info/{key}")
-def delete_profile_info(key: str):
-    prefs = brain.memory.get("prefs", {})
-    if key not in prefs or key in ("appointments", "todos", "reminders"):
-        raise HTTPException(status_code=404, detail="Profilinfo nicht gefunden.")
-    prefs.pop(key)
-    brain.memory["prefs"] = prefs
-    save_memory(brain.memory_path, brain.memory)
-    return state()
-
-
-@app.delete("/api/reminders/{index}")
-def delete_reminder(index: int):
-    reminders = brain.memory.get("prefs", {}).get("reminders", [])
-    if index < 0 or index >= len(reminders):
-        raise HTTPException(status_code=404, detail="Erinnerung nicht gefunden.")
-    reminders.pop(index)
-    brain.memory["prefs"]["reminders"] = reminders
-    save_memory(brain.memory_path, brain.memory)
-    return state()
 
 
 @app.delete("/api/appointments/{index}")
@@ -613,29 +359,3 @@ def delete_appointment(index: int):
     return state()
 
 
-@app.patch("/api/todos/{index}/toggle")
-def toggle_todo(index: int):
-    todos = brain.memory.get("prefs", {}).get("todos", [])
-    if index < 0 or index >= len(todos):
-        raise HTTPException(status_code=404, detail="To-do nicht gefunden.")
-    todos[index]["done"] = not bool(todos[index].get("done"))
-    brain.memory["prefs"]["todos"] = todos
-    save_memory(brain.memory_path, brain.memory)
-    return state()
-
-
-@app.delete("/api/todos/{index}")
-def delete_todo(index: int):
-    todos = brain.memory.get("prefs", {}).get("todos", [])
-    if index < 0 or index >= len(todos):
-        raise HTTPException(status_code=404, detail="To-do nicht gefunden.")
-    todos.pop(index)
-    brain.memory["prefs"]["todos"] = todos
-    save_memory(brain.memory_path, brain.memory)
-    return state()
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run("web_app:app", host="127.0.0.1", port=8000, reload=True)

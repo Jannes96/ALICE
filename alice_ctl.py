@@ -6,7 +6,6 @@
     python3 alice_ctl.py restart
     python3 alice_ctl.py logs      # letzte Zeilen des Protokolls
 
-    python3 alice_ctl.py voice on|off      # Sprachsteuerung umschalten
     python3 alice_ctl.py reminders on|off  # Erinnerungsdienst umschalten
 
 Alles, was den laufenden Dienst umschaltet, geht über seine HTTP-API —
@@ -88,8 +87,6 @@ def cmd_start(args):
     RUN_DIR.mkdir(exist_ok=True)
     command = [project_python(), str(PROJECT_ROOT / "alice_service.py"),
                "--host", DEFAULT_HOST, "--port", str(args.port)]
-    if args.voice:
-        command.append("--voice")
     if args.ntfy_topic:
         command += ["--ntfy-topic", args.ntfy_topic]
 
@@ -115,8 +112,6 @@ def cmd_start(args):
         try:
             api_call("/api/assistant/status", port=args.port, timeout=2)
             print(f"ALICE läuft (PID {process.pid}) auf {base_url(args.port)}")
-            if args.voice:
-                print("Sprachsteuerung: aktiviert")
             return 0
         except Exception:
             continue
@@ -169,13 +164,6 @@ def cmd_status(args):
               f" — nächste: {status.get('next_alert')} ({status.get('next_alert_text')})")
     else:
         print("  Geplant: keine Erinnerungen")
-    print(f"  Sprachsteuerung: {'an' if status['voice_running'] else 'aus'}"
-          f" (Weckwort-Modell '{status.get('voice_wake_model', '?')}',"
-          f" {status.get('voice_wakes', 0)}x geweckt, {status['voice_exchanges']} Antworten)")
-    if status.get("microphone"):
-        print(f"  Mikrofon: {status['microphone']} (Pegel {status.get('mic_level', 0)})")
-    if status.get("voice_error"):
-        print(f"    Hinweis: {status['voice_error']}")
     print(f"  Push aufs Handy: {'an' if status['push_enabled'] else 'aus'}")
     return 0
 
@@ -191,11 +179,7 @@ def cmd_toggle(args, name):
     except Exception:
         print("ALICE läuft nicht — starte sie zuerst mit: python3 alice_ctl.py start")
         return 1
-    key = "voice_running" if name == "voice" else "reminders_running"
-    label = "Sprachsteuerung" if name == "voice" else "Erinnerungsdienst"
-    print(f"{label}: {'an' if status[key] else 'aus'}")
-    if name == "voice" and status.get("voice_error"):
-        print(f"  Hinweis: {status['voice_error']}")
+    print(f"Erinnerungsdienst: {'an' if status['reminders_running'] else 'aus'}")
     return 0
 
 
@@ -217,7 +201,6 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
 
     start = sub.add_parser("start", help="Dienst im Hintergrund starten")
-    start.add_argument("--voice", action="store_true", help="Sprachsteuerung mitstarten")
     start.add_argument("--ntfy-topic", default=os.getenv("ALICE_NTFY_TOPIC", ""))
     start.set_defaults(func=cmd_start)
 
@@ -225,17 +208,12 @@ def main(argv=None):
     sub.add_parser("status", help="Status anzeigen").set_defaults(func=cmd_status)
 
     restart = sub.add_parser("restart", help="Dienst neu starten")
-    restart.add_argument("--voice", action="store_true")
     restart.add_argument("--ntfy-topic", default=os.getenv("ALICE_NTFY_TOPIC", ""))
     restart.set_defaults(func=cmd_restart)
 
     logs = sub.add_parser("logs", help="Protokoll anzeigen")
     logs.add_argument("-n", "--lines", type=int, default=30)
     logs.set_defaults(func=cmd_logs)
-
-    voice = sub.add_parser("voice", help="Sprachsteuerung umschalten")
-    voice.add_argument("state", choices=["on", "off"])
-    voice.set_defaults(func=lambda a: cmd_toggle(a, "voice"))
 
     reminders = sub.add_parser("reminders", help="Erinnerungsdienst umschalten")
     reminders.add_argument("state", choices=["on", "off"])

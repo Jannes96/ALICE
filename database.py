@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 
-DEFAULT_MEMORY = {"history": [], "prefs": {}}
+DEFAULT_MEMORY = {"history": [], "prefs": {"appointments": [], "alerts": []}}
 
 
 def load_memory(path: str) -> Dict[str, Any]:
@@ -39,12 +39,6 @@ def append_message(memory: Dict[str, Any], role: str, content: str, max_items: i
         memory["history"] = history
 
 
-def set_pref(memory: Dict[str, Any], key: str, value: Any) -> None:
-    prefs = memory.get("prefs", {})
-    prefs[key] = value
-    memory["prefs"] = prefs
-
-
 def get_prefs(memory: Dict[str, Any]) -> Dict[str, Any]:
     return memory.get("prefs", {})
 
@@ -57,53 +51,12 @@ def get_appointments(memory: Dict[str, Any]) -> List[Dict[str, str]]:
     return appointments
 
 
-def get_todos(memory: Dict[str, Any]) -> List[Dict[str, str]]:
-    prefs = memory.get("prefs", {})
-    todos = prefs.get("todos", [])
-    if not isinstance(todos, list):
-        return []
-    return todos
-
-
-def get_reminders(memory: Dict[str, Any]) -> List[str]:
-    prefs = memory.get("prefs", {})
-    reminders = prefs.get("reminders", [])
-    if not isinstance(reminders, list):
-        return []
-    return reminders
-
-
 def add_appointment(memory: Dict[str, Any], title: str, date: str, note: str = "") -> None:
     prefs = memory.get("prefs", {})
     appointments = prefs.get("appointments", [])
     appointments.append({"title": title, "date": date, "note": note})
     prefs["appointments"] = appointments
     memory["prefs"] = prefs
-
-
-def add_todo(memory: Dict[str, Any], title: str, date: str = "", note: str = "") -> None:
-    prefs = memory.get("prefs", {})
-    todos = prefs.get("todos", [])
-    todos.append({"title": title, "date": date, "note": note, "done": False})
-    prefs["todos"] = todos
-    memory["prefs"] = prefs
-
-
-def add_reminder(memory: Dict[str, Any], text: str) -> None:
-    prefs = memory.get("prefs", {})
-    reminders = prefs.get("reminders", [])
-    reminders.append(text)
-    prefs["reminders"] = reminders
-    memory["prefs"] = prefs
-
-
-def delete_todo(memory: Dict[str, Any], index: int) -> bool:
-    todos = get_todos(memory)
-    if index < 0 or index >= len(todos):
-        return False
-    todos.pop(index)
-    memory["prefs"]["todos"] = todos
-    return True
 
 
 def delete_appointment(memory: Dict[str, Any], index: int) -> bool:
@@ -115,27 +68,6 @@ def delete_appointment(memory: Dict[str, Any], index: int) -> bool:
     return True
 
 
-def delete_reminder(memory: Dict[str, Any], index: int) -> bool:
-    reminders = get_reminders(memory)
-    if index < 0 or index >= len(reminders):
-        return False
-    reminders.pop(index)
-    memory["prefs"]["reminders"] = reminders
-    return True
-
-
-def set_todo_done(memory: Dict[str, Any], index: int, done: bool = True) -> bool:
-    todos = get_todos(memory)
-    if index < 0 or index >= len(todos):
-        return False
-    todos[index]["done"] = done
-    memory["prefs"]["todos"] = todos
-    return True
-
-
-# Alerts sind zeitgesteuerte Erinnerungen: anders als die Freitext-Erinnerungen
-# in "reminders" haben sie eine Fälligkeit und werden vom Hintergrunddienst
-# genau einmal ausgelöst.
 def get_alerts(memory: Dict[str, Any]) -> List[Dict[str, Any]]:
     prefs = memory.get("prefs", {})
     alerts = prefs.get("alerts", [])

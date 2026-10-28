@@ -7,244 +7,93 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <main class="app-shell">
-      <aside class="sidebar">
+    <main class="shell">
+      <header class="topbar">
         <div class="brand">
           <span class="brand-mark"></span>
-          <div>
-            <h1>ALICE</h1>
-            <p>Assistant Dashboard</p>
-          </div>
+          <h1>ALICE</h1>
         </div>
-
-        <nav class="nav">
-          <button class="nav-button active" data-view="visualizer">Visualizer</button>
-          <button class="nav-button" data-view="chat">Chat</button>
-          <button class="nav-button" data-view="memories">Memories</button>
-          <button class="nav-button" data-view="settings">Settings</button>
-        </nav>
-
-        <div class="sidebar-docked">
-        <section class="service-panel">
-          <div class="service-head">
-            <span id="serviceDot" class="service-dot" data-state="off"></span>
-            <span id="serviceLabel">Dienst aus</span>
-          </div>
-          <p id="serviceHint" class="service-hint">
-            Starten mit: python3 alice_ctl.py start
-          </p>
-        </section>
-
-        <section class="voice-panel">
-          <canvas id="miniVisualizerCanvas"></canvas>
-          <label class="toggle">
-            <input id="readAloud" type="checkbox" checked />
-            <span>Vorlesen</span>
-          </label>
-          <p id="providerStatus">Bereit</p>
-        </section>
+        <div class="status">
+          <span id="serviceDot" class="dot" data-state="off"></span>
+          <span id="serviceLabel">Dienst aus</span>
         </div>
-      </aside>
+      </header>
 
-      <section class="workspace">
-        <section id="visualizerView" class="view active">
-          <header class="view-header">
-            <div>
-              <p class="eyebrow">Live Interface</p>
-              <h2>Visualizer</h2>
-            </div>
-            <span id="aliceState" class="state-pill">Bereit</span>
+      <section class="columns">
+        <!-- Termine -->
+        <section class="panel">
+          <header class="panel-head">
+            <h2>Termine</h2>
+            <button id="addAppointment" type="button" class="ghost">+ Termin</button>
           </header>
+          <div id="appointmentList" class="list"></div>
 
-          <section
-            class="visualizer-panel"
-            style="height: calc(100vh - 205px); min-height: 360px; max-height: calc(100vh - 205px); flex: 1 1 auto;"
-          >
-            <canvas id="visualizerCanvas" style="height: 100%;"></canvas>
-          </section>
+          <h3 class="subhead">Geplante Erinnerungen</h3>
+          <div id="alertList" class="list"></div>
+
+          <footer class="panel-foot">
+            <button id="exportCalendar" type="button" class="ghost">In macOS-Kalender</button>
+            <a href="/api/calendar.ics" download>ICS laden</a>
+            <span id="exportStatus" class="note"></span>
+          </footer>
         </section>
 
-        <section id="chatView" class="view">
-          <header class="view-header">
-            <div>
-              <p class="eyebrow">Conversation</p>
-              <h2>Chat</h2>
-            </div>
-            <div class="chat-controls">
-              <label>
-                <span>Chat</span>
-                <select id="chatSelect"></select>
-              </label>
-              <button id="newChatButton" type="button">+ Neuer Chat</button>
-              <button id="renameChatButton" class="secondary-button" type="button">Umbenennen</button>
-              <button id="clearChatButton" class="secondary-button" type="button">Chat leeren</button>
-              <button id="deleteChatButton" class="danger-button" type="button">Löschen</button>
-            </div>
+        <!-- Chat -->
+        <section class="panel chat-panel">
+          <header class="panel-head">
+            <h2>Chat</h2>
+            <button id="clearChat" type="button" class="ghost">Leeren</button>
           </header>
-          <section id="chatLog" class="chat-log"></section>
-        </section>
-
-        <section id="memoriesView" class="view">
-          <header class="view-header">
-            <div>
-              <p class="eyebrow">Context</p>
-              <h2>Memories</h2>
-            </div>
-            <label class="memory-page-picker">
-              <span>Bereich</span>
-              <select id="memoryPageSelect">
-                <option value="profile">Profil</option>
-                <option value="reminders">Erinnerungen</option>
-                <option value="todos">To-dos</option>
-                <option value="appointments">Termine</option>
-              </select>
-            </label>
-          </header>
-
-          <section id="memoryProfilePage" class="memory-subpage active">
-            <article class="memory-card">
-              <h3>Profil</h3>
-              <div id="profileList" class="memory-list"></div>
-            </article>
-          </section>
-
-          <section id="memoryRemindersPage" class="memory-subpage">
-            <article class="memory-card">
-              <h3>Erinnerungen</h3>
-              <div id="reminderList" class="memory-list"></div>
-            </article>
-          </section>
-
-          <section id="memoryTodosPage" class="memory-subpage">
-            <article class="memory-card">
-              <h3>To-dos</h3>
-              <div id="todoList" class="memory-list"></div>
-            </article>
-          </section>
-
-          <section id="memoryAppointmentsPage" class="memory-subpage">
-            <article class="memory-card">
-              <div class="memory-card-header">
-                <h3>Termine</h3>
-                <div class="memory-card-actions">
-                  <button id="exportCalendarButton" type="button">In Kalender exportieren</button>
-                  <a id="downloadCalendarLink" href="/api/calendar.ics" download>ICS herunterladen</a>
-                </div>
-              </div>
-              <p id="calendarExportStatus" class="export-status"></p>
-              <div id="appointmentList" class="memory-list"></div>
-            </article>
-          </section>
-
-          <button id="memoryAddButton" class="floating-add-button" type="button" aria-label="Memory hinzufügen">+</button>
-        </section>
-
-        <section id="settingsView" class="view">
-          <header class="view-header">
-            <div>
-              <p class="eyebrow">Configuration</p>
-              <h2>Settings</h2>
-            </div>
-          </header>
-
-          <form id="settingsForm" class="settings-panel">
-            <section class="settings-grid">
-              <label class="settings-wide">
-                <span>Aktives Modell</span>
-                <select id="activeModel">
-                  <optgroup label="OpenAI">
-                    <option value="openai:gpt-5.4-nano">OpenAI · gpt-5.4-nano</option>
-                    <option value="openai:gpt-5.4-mini">OpenAI · gpt-5.4-mini</option>
-                    <option value="openai:gpt-5.5">OpenAI · gpt-5.5</option>
-                  </optgroup>
-                  <optgroup label="Gemini">
-                    <option value="gemini:gemini-2.5-flash">Gemini · gemini-2.5-flash</option>
-                    <option value="gemini:gemini-2.5-flash-lite">Gemini · gemini-2.5-flash-lite</option>
-                    <option value="gemini:gemini-2.0-flash">Gemini · gemini-2.0-flash</option>
-                    <option value="gemini:gemini-flash-latest">Gemini · gemini-flash-latest</option>
-                  </optgroup>
-                </select>
-              </label>
-              <label>
-                <span>OpenAI API Key</span>
-                <input id="openaiApiKey" type="password" autocomplete="off" placeholder="sk-..." />
-              </label>
-              <label>
-                <span>OpenAI Model</span>
-                <select id="openaiModel">
-                  <option value="gpt-5.4-nano">gpt-5.4-nano</option>
-                  <option value="gpt-5.4-mini">gpt-5.4-mini</option>
-                  <option value="gpt-5.5">gpt-5.5</option>
-                </select>
-              </label>
-              <label>
-                <span>Gemini API Key</span>
-                <input id="geminiApiKey" type="password" autocomplete="off" placeholder="AIza..." />
-              </label>
-              <label>
-                <span>Gemini Model</span>
-                <select id="geminiModel">
-                  <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                  <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                  <option value="gemini-flash-latest">gemini-flash-latest</option>
-                </select>
-              </label>
-              <label>
-                <span>Fish.Audio API Key</span>
-                <input id="fishApiKey" type="password" autocomplete="off" placeholder="Fish.Audio Key" />
-              </label>
-              <label>
-                <span>Fish.Audio Voice ID</span>
-                <input id="fishVoiceId" type="password" autocomplete="off" placeholder="Voice ID" />
-              </label>
-              <label>
-                <span>Stimme</span>
-                <select id="ttsMode">
-                  <option value="browser">Schnell: Browser-Stimme</option>
-                  <option value="fish">Fish.Audio Stimme</option>
-                </select>
-              </label>
-              <label>
-                <span>Provider</span>
-                <select id="aiProvider">
-                  <option value="auto">Auto</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="gemini">Gemini</option>
-                </select>
-              </label>
-            </section>
-            <div class="settings-actions">
-              <p id="settingsStatus"></p>
-              <button type="submit">Speichern</button>
-            </div>
+          <div id="chatLog" class="chat-log"></div>
+          <form id="chatForm" class="chat-form">
+            <input id="chatInput" type="text" autocomplete="off"
+                   placeholder="z. B. Zahnarzt morgen um 15 Uhr" />
+            <button id="sendButton" type="submit">Senden</button>
           </form>
         </section>
-
-        <form id="promptForm" class="prompt-bar">
-          <input id="promptInput" type="text" autocomplete="off" placeholder="Frag ALICE etwas..." />
-          <button id="voiceButton" type="button">Mikrofon</button>
-          <button id="sendButton" type="submit">Senden</button>
-        </form>
       </section>
+
+      <footer class="bottombar">
+        <span id="hint" class="note">Starten mit: python3 alice_ctl.py start</span>
+        <button id="openSettings" type="button" class="ghost">Einstellungen</button>
+      </footer>
     </main>
 
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-
-    <section id="memoryModal" class="modal-backdrop" aria-hidden="true">
-      <form id="memoryModalForm" class="modal-card">
-        <div class="modal-header">
-          <h3 id="memoryModalTitle">Hinzufügen</h3>
-          <button id="memoryModalClose" type="button" aria-label="Schließen">×</button>
-        </div>
-        <div id="memoryModalFields" class="modal-fields"></div>
-        <div class="modal-actions">
-          <button type="button" id="memoryModalCancel">Abbrechen</button>
-          <button type="submit">Speichern</button>
-        </div>
+    <!-- Termin anlegen -->
+    <dialog id="appointmentDialog">
+      <form id="appointmentForm" method="dialog">
+        <h3>Neuer Termin</h3>
+        <label><span>Titel</span><input id="apTitle" required /></label>
+        <label><span>Wann</span><input id="apDate" placeholder="TT.MM.JJJJ HH:MM" required /></label>
+        <label><span>Notiz</span><input id="apNote" /></label>
+        <menu>
+          <button value="cancel" type="submit" class="ghost">Abbrechen</button>
+          <button id="apSave" value="save" type="submit">Speichern</button>
+        </menu>
       </form>
-    </section>
+    </dialog>
 
+    <!-- Einstellungen -->
+    <dialog id="settingsDialog">
+      <form id="settingsForm" method="dialog">
+        <h3>Einstellungen</h3>
+        <label><span>OpenAI API Key</span>
+          <input id="openaiApiKey" type="password" autocomplete="off" placeholder="sk-..." /></label>
+        <label><span>Modell</span>
+          <select id="openaiModel">
+            <option value="gpt-5.4-nano">gpt-5.4-nano</option>
+            <option value="gpt-5.4-mini">gpt-5.4-mini</option>
+            <option value="gpt-5.5">gpt-5.5</option>
+          </select></label>
+        <p id="settingsStatus" class="note"></p>
+        <menu>
+          <button value="cancel" type="submit" class="ghost">Schließen</button>
+          <button value="save" type="submit">Speichern</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <script src="/static/app.js"></script>
   </body>
 </html>
